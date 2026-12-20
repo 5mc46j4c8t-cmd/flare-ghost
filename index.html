@@ -276,23 +276,6 @@
   .top-util-row {
     display: flex;
     justify-content: flex-end;
-    margin-bottom: 10px;
-  }
-  .conn-row {
-    display: flex;
-    justify-content: center;
-    margin: 2px 0 12px;
-  }
-
-  .hero {
-    text-align: center;
-    margin: 6px 0 10px;
-  }
-  .screen-scroll::-webkit-scrollbar { display: none; }
-
-  .top-util-row {
-    display: flex;
-    justify-content: flex-end;
     margin-bottom: 8px;
   }
   .conn-row {
@@ -1360,7 +1343,7 @@
       <div class="modal-body">
         <div class="rule-box">
           <div style="font-weight:800;color:var(--flare);margin-bottom:4px;">勝利条件</div>
-          暗闇（視界3×3）の中で、黄金に輝く<strong style="color:var(--flare);">コア</strong>を先に<strong style="color:var(--white);">3個</strong>獲得したプレイヤーの勝利！同ターン複数人達成時はサドンデス（目標+1）へ延長。
+          暗闇（視界は上下左右1マス）の中で、黄金に輝く<strong style="color:var(--flare);">コア</strong>を先に<strong style="color:var(--white);">3個</strong>獲得したプレイヤーの勝利！同ターン複数人達成時はサドンデス（目標+1）へ延長。
         </div>
         <div>
           <div style="font-weight:800;color:var(--white);margin-bottom:6px;">基本アクション（純粋な3すくみ）</div>
@@ -1449,7 +1432,7 @@
 
 <script type="module">
 /* =========================================================================
-   FLARE & GHOST - Clean Single-File Engine (Zero External CSS, Synced Heartbeat SE)
+   FLARE & GHOST - Clean Single-File Engine (Cross Vision + Synced Heartbeat SE)
    ========================================================================= */
 
 const $ = (id) => document.getElementById(id);
@@ -2537,7 +2520,7 @@ function renderBoard(g, me, myRes) {
 
       const dx = Math.abs(x - me.pos.x);
       const dy = Math.abs(y - me.pos.y);
-      const inOwnVision = dx <= 1 && dy <= 1;
+      const inOwnVision = (dx + dy) <= 1;
       const isLitByFlare = g.flareActive && g.status === 'playing';
       const isVisible = state.fullRevealActive || inOwnVision || isLitByFlare;
 
