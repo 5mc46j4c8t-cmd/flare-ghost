@@ -1831,35 +1831,32 @@ const state = {
   lastFxKey: ''
 };
 
-// ---------- Non-Blocking Firebase Setup ----------
-let fb = { ready: false, db: null, auth: null, appId: 'flare_ghost', api: null };
+// ---------- Standard Firebase Setup (Handoff Spec v10.12.2) ----------
+const FIREBASE_CONFIG = {
+  apiKey: "AIzaSyAFxx1hqIHzS1fLUXrnxUzCsKnyYku3VAA",
+  authDomain: "connect-hijack.firebaseapp.com",
+  projectId: "connect-hijack",
+  storageBucket: "connect-hijack.firebasestorage.app",
+  messagingSenderId: "1012853274084",
+  appId: "1:1012853274084:web:598aede95adcf2a47d83f1"
+};
+
+let fb = { ready: false, db: null, auth: null, api: null };
 
 async function initFirebase() {
   try {
-    const rawCfg = typeof window.__firebase_config !== 'undefined' ? window.__firebase_config : null;
-    if (!rawCfg) {
-      setConnStatus('offline');
-      return;
-    }
-    const firebaseConfig = typeof rawCfg === 'string' ? JSON.parse(rawCfg) : rawCfg;
-    fb.appId = typeof window.__app_id !== 'undefined' ? window.__app_id : 'flare_ghost';
-
     const [appMod, authMod, fsMod] = await Promise.all([
-      import('https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js'),
-      import('https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js'),
-      import('https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js')
+      import('https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js'),
+      import('https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js'),
+      import('https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js')
     ]);
 
-    const app = appMod.initializeApp(firebaseConfig);
+    const app = appMod.initializeApp(FIREBASE_CONFIG);
     fb.auth = authMod.getAuth(app);
     fb.db = fsMod.getFirestore(app);
     fb.api = fsMod;
 
-    if (typeof window.__initial_auth_token !== 'undefined' && window.__initial_auth_token) {
-      await authMod.signInWithCustomToken(fb.auth, window.__initial_auth_token);
-    } else {
-      await authMod.signInAnonymously(fb.auth);
-    }
+    await authMod.signInAnonymously(fb.auth);
 
     if (fb.auth.currentUser) {
       state.uid = fb.auth.currentUser.uid;
@@ -1874,7 +1871,7 @@ async function initFirebase() {
 }
 
 function getRoomRef(code) {
-  return fb.api.doc(fb.db, 'artifacts', fb.appId, 'public', 'data', 'flare_ghost_rooms', code);
+  return fb.api.doc(fb.db, 'rooms', `FG-${code}`);
 }
 
 function setConnStatus(status) {
