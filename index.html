@@ -197,6 +197,10 @@
   button:disabled {
     cursor: default;
   }
+  .btn-gold:disabled {
+    opacity: 0.45;
+    box-shadow: none;
+  }
   input, select {
     font-family: inherit;
     color: var(--white);
@@ -1796,6 +1800,7 @@ const state = {
   connStatus: 'connecting',
   uid: 'local_' + Math.random().toString(36).slice(2, 9),
   roomCode: null,
+  hostId: null,
   unsubRoom: null,
   offlineConfig: {
     count: 2,
@@ -1813,6 +1818,27 @@ const state = {
   inspectingBoard: false,
   lastFxKey: ''
 };
+
+// ---------- Host Permission Helpers ----------
+function isOnlineHost() {
+  return state.mode !== 'online' || Boolean(state.hostId && state.hostId === state.uid);
+}
+
+function syncHostOnlyControls() {
+  const hostAllowed = isOnlineHost();
+
+  const btnRematch = $('btn-result-rematch');
+  if (btnRematch) {
+    btnRematch.disabled = !hostAllowed;
+    btnRematch.textContent = hostAllowed ? 'リマッチ' : 'ホストのリマッチ待機中...';
+  }
+
+  const btnRestart = $('btn-menu-restart');
+  if (btnRestart) {
+    btnRestart.disabled = !hostAllowed;
+    btnRestart.textContent = hostAllowed ? 'リスタート' : 'リスタート（ホストのみ）';
+  }
+}
 
 // ---------- Standard Firebase Setup (Handoff Spec v10.12.2) ----------
 const FIREBASE_CONFIG = {
@@ -1905,7 +1931,12 @@ function showToast(msg) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.classList.add('hidden'), 2200);
 }
-function openModal(id) { $(id)?.classList.remove('hidden'); }
+function openModal(id) {
+  if (id === 'modal-menu' || id === 'modal-result') {
+    syncHostOnlyControls();
+  }
+  $(id)?.classList.remove('hidden');
+}
 function closeModal(id) { $(id)?.classList.add('hidden'); }
 
 function setScreen(scr) {
@@ -1977,6 +2008,7 @@ function spawnInitialGame(playerList, timerSec) {
   const n = playerList.length;
   const size = n <= 3 ? 6 : 7;
   const coreCount = n <= 3 ? 1 : 2;
+  const gameId = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 
   const positions = [];
   for (let i = 0; i < n; i++) {
@@ -2024,6 +2056,7 @@ function spawnInitialGame(playerList, timerSec) {
   }));
 
   return {
+    gameId,
     status: 'playing',
     turn: 1,
     goal: 3,
@@ -2050,6 +2083,7 @@ function resolveTurn(g) {
   const ripples = [];
   const personal = {};
 
+  // このターンでFLAREを使用したプレイヤーがいる場合のみtrue、いなければ確実にfalse
   let nextFlareActive = false;
   const nextGhostIds = [];
   const ghostSet = new Set();
@@ -2370,6 +2404,8 @@ function resolveTurn(g) {
     p.input = null;
   });
 
+  const resolvedFlareActive = status === 'finished' ? false : Boolean(nextFlareActive);
+
   return {
     ...g,
     status,
@@ -2378,15 +2414,15 @@ function resolveTurn(g) {
     players,
     cores,
     ripples,
-    flareActive: nextFlareActive,
-    ghostIds: nextGhostIds,
+    flareActive: resolvedFlareActive,
+    ghostIds: status === 'finished' ? [] : nextGhostIds,
     winnerIds,
     lastResolution: {
       resolvedTurn: g.turn,
       globalLog: globalEvents.length ? globalEvents[globalEvents.length - 1] : '静かなターンだった…',
       shockwaves,
       personal,
-      flareTriggered: nextFlareActive
+      flareTriggered: resolvedFlareActive
     }
   };
 }
@@ -2508,7 +2544,7 @@ function renderBoard(g, me, myRes) {
   grid.style.height = `${side}px`;
   grid.style.gridTemplateColumns = `repeat(${g.size}, 1fr)`;
   grid.style.gridTemplateRows = `repeat(${g.size}, 1fr)`;
-  grid.classList.toggle('flare-lit', g.flareActive && g.status === 'playing');
+  grid.classList.toggle('flare-lit', Boolean(g.flareActive) && g.status === 'playing');
   grid.innerHTML = '';
 
   const canInput = g.status === 'playing' && !me.locked;
@@ -2521,7 +2557,7 @@ function renderBoard(g, me, myRes) {
       const dx = Math.abs(x - me.pos.x);
       const dy = Math.abs(y - me.pos.y);
       const inOwnVision = (dx + dy) <= 1;
-      const isLitByFlare = g.flareActive && g.status === 'playing';
+      const isLitByFlare = Boolean(g.flareActive) && g.status === 'playing';
       const isVisible = state.fullRevealActive || inOwnVision || isLitByFlare;
 
       if (isLitByFlare && !state.fullRevealActive) cell.classList.add('flare-cell');
@@ -2642,7 +2678,7 @@ function triggerResolutionEffects(g) {
   const me = getViewingPlayer();
   if (!res || !me) return;
 
-  const fxKey = `${res.resolvedTurn}_${me.id}`;
+  const fxKey = `${g.gameId || 'g'}_${res.resolvedTurn}_${me.id}`;
   if (state.lastFxKey === fxKey) return;
   state.lastFxKey = fxKey;
 
@@ -2679,7 +2715,12 @@ function triggerResolutionEffects(g) {
     sound.stopHeartbeatLoop();
     state.fullRevealActive = true;
     renderGame();
-    setTimeout(() => showResultModal(g), 850);
+    const finishedGameId = g.gameId;
+    setTimeout(() => {
+      if (state.game && state.game.status === 'finished' && state.game.gameId === finishedGameId) {
+        showResultModal(state.game);
+      }
+    }, 850);
   }
 }
 
@@ -2711,6 +2752,7 @@ function showResultModal(g) {
     </div>
   `).join('');
 
+  syncHostOnlyControls();
   openModal('modal-result');
 }
 
@@ -2928,20 +2970,56 @@ function joinRoomListener(code) {
       return;
     }
     const data = snap.data();
+    state.hostId = data.hostId || null;
+    syncHostOnlyControls();
+
     if (data.status === 'lobby') {
+      closeModal('modal-result');
+      closeModal('modal-menu');
       setScreen('lobby');
       renderLobby(data);
     } else if (data.status === 'playing' && data.game) {
+      const prevGameId = state.game?.gameId;
       const prevTurn = state.game?.turn;
+      const isNewGame = prevGameId !== data.game.gameId;
+      const isTurnChanged = prevTurn !== data.game.turn;
+
       state.game = data.game;
-      if (state.screen !== 'game') {
+
+      if (isNewGame || state.screen !== 'game') {
         state.fullRevealActive = false;
         state.inspectingBoard = false;
+        state.selectedAction = null;
+        state.selectedSkill = null;
         state.lastFxKey = '';
-        setScreen('game');
+        closeModal('modal-result');
+        closeModal('modal-menu');
+        $('flare-flash')?.classList.remove('active');
+        $('board-grid')?.classList.remove('flare-lit');
+        if (state.screen !== 'game') {
+          setScreen('game');
+        }
+        stopTurnTimer();
+        if (data.game.status === 'playing') {
+          startTurnTimer();
+        }
+      } else if (isTurnChanged) {
+        state.selectedAction = null;
+        state.selectedSkill = null;
+        $('flare-flash')?.classList.remove('active');
+        if (data.game.status === 'playing') {
+          startTurnTimer();
+        } else {
+          stopTurnTimer();
+        }
       }
+
+      if (data.game.status === 'finished') {
+        stopTurnTimer();
+      }
+
       renderGame();
-      if (prevTurn !== data.game.turn) startTurnTimer();
+      syncHostOnlyControls();
       triggerResolutionEffects(data.game);
     }
   }, () => {});
@@ -2974,9 +3052,20 @@ function renderLobby(data) {
 function leaveRoom() {
   if (state.unsubRoom) { state.unsubRoom(); state.unsubRoom = null; }
   state.roomCode = null;
+  state.hostId = null;
   state.game = null;
+  state.fullRevealActive = false;
+  state.inspectingBoard = false;
+  state.selectedAction = null;
+  state.selectedSkill = null;
+  state.lastFxKey = '';
+  $('flare-flash')?.classList.remove('active');
+  $('board-grid')?.classList.remove('flare-lit');
+  closeModal('modal-result');
+  closeModal('modal-menu');
   setScreen('title');
   checkResumeBanner();
+  syncHostOnlyControls();
 }
 
 // ---------- Offline Setup ----------
@@ -2999,12 +3088,17 @@ function renderOfflineNameInputs() {
 function startOfflineGame() {
   sound.unlock();
   state.mode = 'offline';
+  state.hostId = null;
   state.localTurnIdx = 0;
   state.selectedAction = null;
   state.selectedSkill = null;
   state.fullRevealActive = false;
   state.inspectingBoard = false;
   state.lastFxKey = '';
+  $('flare-flash')?.classList.remove('active');
+  $('board-grid')?.classList.remove('flare-lit');
+  closeModal('modal-result');
+  closeModal('modal-menu');
 
   const plist = [];
   for (let i = 0; i < state.offlineConfig.count; i++) {
@@ -3012,6 +3106,7 @@ function startOfflineGame() {
   }
   state.game = spawnInitialGame(plist, state.offlineConfig.timer);
   setScreen('game');
+  syncHostOnlyControls();
   renderGame();
   startTurnTimer();
 
@@ -3037,6 +3132,7 @@ function checkResumeBanner() {
 function initApp() {
   renderUtilBars();
   renderOfflineNameInputs();
+  syncHostOnlyControls();
 
   const savedName = safeStorage.get('fg_name');
   if (savedName && $('input-player-name')) $('input-player-name').value = savedName;
@@ -3114,7 +3210,7 @@ function initApp() {
   });
 
   bind('select-lobby-timer', 'change', async (e) => {
-    if (!fb.ready || !state.roomCode) return;
+    if (!fb.ready || !state.roomCode || !isOnlineHost()) return;
     try { await fb.api.updateDoc(getRoomRef(state.roomCode), { timerSec: Number(e.target.value) }); } catch {}
   });
 
@@ -3122,12 +3218,16 @@ function initApp() {
     sound.unlock();
     sound.seTap();
     if (!fb.ready || !state.roomCode) return;
+    if (!isOnlineHost()) {
+      showToast('ホストのみ操作できます');
+      return;
+    }
     try {
       const ref = getRoomRef(state.roomCode);
       const snap = await fb.api.getDoc(ref);
       if (!snap.exists()) return;
       const data = snap.data();
-      if (data.members.length < 2) return;
+      if (data.hostId !== state.uid || data.members.length < 2) return;
       const game = spawnInitialGame(data.members, data.timerSec);
       await fb.api.updateDoc(ref, { status: 'playing', game, updatedAt: Date.now() });
     } catch {
@@ -3208,24 +3308,54 @@ function initApp() {
   bind('btn-test-se', 'click', () => { sound.seLockIn(); });
   bind('btn-test-hb', 'click', () => { sound.seHeartbeat(true); });
 
-  // Menu & Result Actions
+  // Menu & Result Actions (Host-Only Guard for Online)
   const restartMatch = async () => {
     if (state.mode === 'offline') {
       startOfflineGame();
-    } else if (fb.ready && state.roomCode) {
-      const ref = getRoomRef(state.roomCode);
-      const snap = await fb.api.getDoc(ref);
-      if (snap.exists()) {
-        const d = snap.data();
-        const game = spawnInitialGame(d.members, d.timerSec);
-        await fb.api.updateDoc(ref, { status: 'playing', game, updatedAt: Date.now() });
+      return;
+    }
+    if (!isOnlineHost()) {
+      showToast('ホストのみ操作できます');
+      return;
+    }
+    if (fb.ready && state.roomCode) {
+      try {
+        const ref = getRoomRef(state.roomCode);
+        const snap = await fb.api.getDoc(ref);
+        if (snap.exists()) {
+          const d = snap.data();
+          if (d.hostId !== state.uid) {
+            showToast('ホストのみ操作できます');
+            return;
+          }
+          const game = spawnInitialGame(d.members, d.timerSec);
+          await fb.api.updateDoc(ref, { status: 'playing', game, updatedAt: Date.now() });
+        }
+      } catch {
+        showToast('リマッチの開始に失敗しました');
       }
     }
   };
 
-  bind('btn-menu-restart', 'click', () => { sound.seTap(); closeModal('modal-menu'); restartMatch(); });
+  bind('btn-menu-restart', 'click', () => {
+    sound.seTap();
+    if (!isOnlineHost()) {
+      showToast('ホストのみ操作できます');
+      return;
+    }
+    closeModal('modal-menu');
+    restartMatch();
+  });
   bind('btn-menu-title', 'click', () => { sound.seTap(); closeModal('modal-menu'); leaveRoom(); });
-  bind('btn-result-rematch', 'click', () => { sound.seTap(); closeModal('modal-result'); restartMatch(); });
+  bind('btn-result-rematch', 'click', () => {
+    sound.seTap();
+    if (!isOnlineHost()) {
+      showToast('ホストのみ操作できます');
+      return;
+    }
+    closeModal('modal-result');
+    restartMatch();
+  });
   bind('btn-result-inspect', 'click', () => {
     sound.seTap();
     closeModal('modal-result');
